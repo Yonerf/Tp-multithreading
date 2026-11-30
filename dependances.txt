@@ -1,0 +1,7 @@
+python -m pip install numpy
+winget install --id=astral-sh.uv -e
+$env:Path = [Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [Environment]::GetEnvironmentVariable("Path","User")
+uv --version
+uv sync
+uv run tp-multithreading
+uv run python -m unittest
