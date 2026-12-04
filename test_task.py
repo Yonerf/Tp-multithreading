@@ -10,7 +10,7 @@ class TestTask(unittest.TestCase):
         task = Task()
         task.work()
         npt.assert_allclose(task.a @ task.x, task.b)
-    
+
     def test_json(self):
         a = Task()
         txt = a.to_json()

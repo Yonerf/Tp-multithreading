@@ -41,7 +41,7 @@ Depuis le dossier du projet, lancer ces commandes dans quatre terminaux séparé
 uv run python -m unittest -v
 ```
 
-**Résultat obtenu (Windows) :** 1 test exécuté, statut `OK`.
+**Résultat obtenu (Windows) :** 2 tests exécutés, statut `OK`.
 
 ## manager.py
 
