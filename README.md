@@ -124,3 +124,90 @@ uv run python -m unittest -v
 ### Résultat obtenu (Windows)
 
 Les 2 tests (`test_json` et `test_solve_system`) passent avec le statut `OK`.
+
+## TP 4 : performances
+
+### Objectif
+
+Mesurer où passe le temps : comparer le calcul en C++ (Eigen) et en Python (NumPy), comparer les méthodes de résolution d'Eigen, tester l'effet du nombre de threads, puis détailler chaque étape de la chaîne complète.
+
+### Conditions de mesure
+
+Le C++ tourne dans une VM Ubuntu (VirtualBox, 8 cœurs), compilé en `Release`. Le Python tourne sous Windows (20 cœurs). Ce n'est pas la même machine, la comparaison n'est donc pas parfaite.
+
+### Mode `test` de `low_level`
+
+Le mode `test` mesure le calcul sans passer par le réseau. Il résout des systèmes de taille 500, 1000, 2000 et 3000 et affiche le temps et l'erreur `(a*x - b).norm()`.
+
+```bash
+./build/low_level test
+```
+
+### C++ ou Python
+
+Comparaison avec 1 seul thread des deux côtés : avec tous les threads, les temps Python varient trop d'un lancement à l'autre.
+
+| Taille | Python | C++ |
+|---|---|---|
+| 500 | 0,003 s | 0,011 s |
+| 1000 | 0,018 s | 0,057 s |
+| 2000 | 0,129 s | 0,367 s |
+| 3000 | 0,40 s | 1,28 s |
+
+**Résultat obtenu :** Python est environ 3 fois plus rapide. NumPy ne calcule pas en Python : il utilise une bibliothèque en C très optimisée. Le C++ tourne aussi dans une VM, ce qui le ralentit.
+
+### Méthodes de résolution d'Eigen
+
+Chaque méthode est testée en changeant la ligne de résolution dans `work()`.
+
+| Méthode | Taille 1000 | Taille 3000 |
+|---|---|---|
+| `partialPivLu()` | 0,088 s | 0,57 s |
+| `householderQr()` | 0,099 s | 2,46 s |
+| `fullPivLu()` | 0,215 s | 12,0 s |
+| `colPivHouseholderQr()` | 0,223 s | 10,25 s |
+
+**Résultat obtenu :** `partialPivLu()` est la plus rapide. Les autres sont un peu plus précises, mais l'erreur reste minuscule pour toutes (moins de 1e-10). `partialPivLu()` est donc conservée ; c'est aussi la méthode utilisée par NumPy.
+
+### Nombre de threads
+
+Le nombre de threads se choisit avec la variable `OMP_NUM_THREADS` :
+
+```bash
+OMP_NUM_THREADS=1 ./build/low_level test
+```
+
+| Threads | Taille 500 | Taille 3000 |
+|---|---|---|
+| 1 | 0,011 s | 1,28 s |
+| 2 | 0,009 s | 0,81 s |
+| 3 | 0,012 s | 0,68 s |
+| 8 | 0,036 s | 0,57 s |
+
+**Résultat obtenu :** sur les grandes matrices, 8 threads rendent le calcul 2 fois plus rapide. Sur les petites, c'est plus lent : répartir le travail entre les threads prend plus de temps que le calcul lui-même.
+
+### Détail de la chaîne complète
+
+Chaque étape est chronométrée dans le minion C++, avec le manager, le proxy et le boss lancés.
+
+| Étape | Taille 2551 | Taille 320 |
+|---|---|---|
+| Recevoir la tâche (`GET`) | 4,32 s | 0,103 s |
+| Lire le JSON | 1,50 s | 0,021 s |
+| Calcul (`work()`) | 0,57 s | 0,020 s |
+| Écrire le JSON | 0,69 s | 0,010 s |
+| Renvoyer le résultat (`POST`) | 4,30 s | 0,099 s |
+| **Total** | **11,4 s** | **0,25 s** |
+
+**Résultat obtenu :** pour une grosse tâche, le calcul ne représente que 5 % du temps. Le reste sert à convertir la matrice en texte (JSON) et à l'envoyer : une matrice de 2500 × 2500 contient plus de 6 millions de nombres.
+
+### Conclusion
+
+- NumPy est déjà très rapide : le C++ n'apporte rien de plus sur le calcul.
+- Dans Eigen, `partialPivLu()` est la meilleure méthode.
+- Plusieurs threads ne sont utiles que pour les grandes matrices.
+- Ce qui ralentit la chaîne, c'est le JSON. Pour aller plus vite, il faudrait changer de format d'échange plutôt qu'optimiser le calcul.
+
+## Utilisation de l'IA
+
+Une IA (Claude) a servi d'assistant pendant les TP 3 et 4 : explication des étapes de l'énoncé, aide à l'installation de l'environnement (uv, VM Ubuntu, CMake, réseau VirtualBox) et aide à la compréhension des erreurs de compilation. Elle a aussi fourni des exemples de code C++ (classe `Task`, lecture et écriture du JSON, minion avec cpr, mode `test`), qui ont ensuite été comparés, corrigés et testés. Elle a enfin aidé à corriger la mise en forme du code (pre-commit), à adapter le `proxy.py` du prof, à refaire les mesures Python avec 1 thread et à rédiger la partie TP 4 du README à partir des mesures.
