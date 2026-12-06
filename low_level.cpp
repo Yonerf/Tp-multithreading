@@ -76,12 +76,39 @@ class Task {
   }
 };
 
-int main() {
+void test() {
+  std::cout << "Threads Eigen : " << Eigen::nbThreads() << std::endl;
+  for (int n : {500, 1000, 2000, 3000}) {
+    Task t(0, n);
+    t.work();
+    std::cout << "Taille " << n << " : " << t.time << " s, erreur "
+              << (t.a * t.x - t.b).norm() << std::endl;
+  }
+}
+
+
+
+
+
+int main(int argc, char* argv[]) {
+  // test de performance
+  if (argc > 1 && std::string(argv[1]) == "test") {
+    test();
+    return 0;
+  }
+
   std::cout << "Minion C++ connecte a " << PROXY_URL << std::endl;
+
+  auto maintenant = [] { return std::chrono::steady_clock::now(); };
+  auto secondes = [](auto debut, auto fin) {
+    return std::chrono::duration<double>(fin - debut).count();
+  };
 
   while (true) {
     // 1. Recuperer une tache
+    auto t0 = maintenant();
     cpr::Response r = cpr::Get(cpr::Url{PROXY_URL});
+    auto t1 = maintenant();
     if (r.status_code != 200) {
       std::cerr << "Erreur GET (code " << r.status_code << ") : "
                 << r.error.message << std::endl;
@@ -91,20 +118,28 @@ int main() {
 
     // 2. Calculer
     Task task(r.text);
+    auto t2 = maintenant();
     task.work();
+    auto t3 = maintenant();
 
     // 3. Renvoyer le resultat
-    cpr::Response p = cpr::Post(
-        cpr::Url{PROXY_URL}, cpr::Body{task.to_json()},
-        cpr::Header{{"Content-Type", "application/json"}});
+    std::string corps = task.to_json();
+    auto t4 = maintenant();
+    cpr::Response p = cpr::Post(cpr::Url{PROXY_URL}, cpr::Body{corps},
+                                cpr::Header{{"Content-Type", "application/json"}});
+    auto t5 = maintenant();
     if (p.status_code != 200) {
       std::cerr << "Erreur POST (code " << p.status_code << ") : "
                 << p.error.message << std::endl;
       continue;
     }
 
-    std::cout << "Tache " << task.identifiant << " (taille " << task.size
-              << ") terminee en " << task.time << " s" << std::endl;
+    std::cout << "Tache " << task.identifiant << " (taille " << task.size << ")"
+              << " | GET " << secondes(t0, t1) << " s"
+              << " | JSON->Task " << secondes(t1, t2) << " s"
+              << " | work " << secondes(t2, t3) << " s"
+              << " | Task->JSON " << secondes(t3, t4) << " s"
+              << " | POST " << secondes(t4, t5) << " s" << std::endl;
   }
   return 0;
 }
