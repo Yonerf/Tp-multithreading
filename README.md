@@ -1,10 +1,48 @@
 # TP Multithreading
 
-## Objectif
+## Présentation du projet
 
-Répartir des tâches de calcul entre plusieurs programmes avec le module Python `multiprocessing`. Le `Boss` envoie des tâches, des `Minion` les exécutent et renvoient les résultats.
+Ce projet répartit des calculs entre plusieurs programmes qui tournent en même temps. Chaque calcul est une **tâche** : résoudre un système linéaire `a x = b`, avec une matrice `a` tirée au hasard (de taille 300 à 3000).
+
+Un programme, le **Boss**, crée les tâches. D'autres programmes, les **Minions**, les résolvent puis renvoient le résultat. On peut lancer autant de Minions qu'on veut pour aller plus vite.
+
+Le projet sert à pratiquer :
+
+- le partage de données entre plusieurs processus Python (`multiprocessing`) ;
+- l'échange de données entre Python et C++ avec le format JSON ;
+- le calcul en C++ avec Eigen et le multithreading (OpenMP) ;
+- la mesure et la comparaison des performances.
+
+## Architecture
+
+Le projet est organisé autour d'un serveur central, le Manager, qui garde deux files : une file de tâches à faire et une file de tâches terminées. Le Boss, les Minions Python et le proxy se connectent tous à ce Manager pour déposer ou récupérer des tâches. Le Minion C++ ne se connecte pas directement au Manager : il passe par le proxy, avec des requêtes HTTP et des données au format JSON.
+
+| Programme | Langage | Rôle |
+|---|---|---|
+| `manager.py` | Python | Serveur qui garde les deux files : `task_queue` (tâches à faire) et `result_queue` (tâches finies). |
+| `boss.py` | Python | Met 10 tâches dans `task_queue`, puis récupère les résultats et vérifie qu'ils sont justes. |
+| `minion.py` | Python | Prend une tâche, la résout avec NumPy, la remet dans `result_queue`. |
+| `proxy.py` | Python | Serveur HTTP qui fait le lien entre les files Python et le C++. |
+| `low_level.cpp` | C++ | Minion en C++ : récupère une tâche par HTTP, la résout avec Eigen et la renvoie. |
+| `task.py` | Python | Classe `Task` : la matrice, le vecteur, la solution et le temps de calcul. |
+| `queue_client.py` | Python | Classe commune au Boss, aux Minions et au proxy pour se connecter au Manager. |
+
+## Comment ça marche
+
+1. Le **Manager** démarre et attend les connexions sur `127.0.0.1:50000`.
+2. Le **Boss** crée 10 tâches et les met dans `task_queue`.
+3. Un **Minion Python** prend une tâche dans `task_queue`, calcule `x`, puis la met dans `result_queue`.
+4. Pour le **Minion C++**, le passage se fait par le **proxy** :
+   - le Minion C++ envoie un `GET` au proxy, qui prend une tâche dans `task_queue` et la renvoie en JSON ;
+   - le Minion C++ calcule `x` avec Eigen ;
+   - il renvoie la tâche en JSON avec un `POST`, et le proxy la met dans `result_queue`.
+5. Le **Boss** récupère les 10 résultats et vérifie pour chacun que `a x ≈ b` (`OK` ou `ERREUR`).
+
+Le proxy est nécessaire car les files de `multiprocessing` ne sont utilisables qu'en Python. Le C++ passe donc par HTTP et JSON, qu'il sait lire et écrire.
 
 ## Installation
+
+### Partie Python
 
 Prérequis : `uv` et Python 3.12 ou plus.
 
@@ -12,18 +50,54 @@ Prérequis : `uv` et Python 3.12 ou plus.
 uv sync
 ```
 
+### Partie C++
+
+Le C++ a été compilé dans une VM Ubuntu (VirtualBox). Outils nécessaires :
+
+```bash
+sudo apt install build-essential cmake git meson ninja-build
+```
+
+Le `CMakeLists.txt` télécharge tout seul les bibliothèques utilisées : nlohmann/json (JSON), cpr (requêtes HTTP) et Eigen (calcul matriciel). `meson` et `ninja-build` servent à compiler une dépendance de cpr.
+
+```bash
+cmake -B build -S . -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+```
+
+**Réseau VirtualBox :** depuis la VM, Windows est joignable à l'adresse `10.0.2.2`. VirtualBox 7 bloque cet accès par défaut ; il faut l'autoriser une fois, VM éteinte :
+
+```powershell
+& "C:\Program Files\Oracle\VirtualBox\VBoxManage.exe" modifyvm <nom_de_la_vm> --nat-localhostreachable1 on
+```
+
 ## Utilisation
 
-Depuis le dossier du projet, lancer ces commandes dans quatre terminaux séparés, dans cet ordre :
+### Avec des Minions Python
+
+Lancer chaque commande dans un terminal séparé, dans cet ordre :
 
 | Terminal | Commande |
-
+|---|---|
 | 1 | `uv run ./manager.py` |
 | 2 | `uv run ./minion.py` |
 | 3 | `uv run ./minion.py` |
 | 4 | `uv run ./boss.py` |
 
-## task.py
+### Avec le Minion C++
+
+| Terminal | Où | Commande |
+|---|---|---|
+| 1 | Windows | `uv run ./manager.py` |
+| 2 | Windows | `uv run ./proxy.py` |
+| 3 | VM | `./build/low_level` |
+| 4 | Windows | `uv run ./boss.py` |
+
+Le Boss doit afficher `OK` pour les 10 tâches.
+
+## Partie Python
+
+### task.py
 
 **Objectif :** représenter une tâche, ici la résolution d'un système linéaire `a x = b`.
 
@@ -31,9 +105,9 @@ Depuis le dossier du projet, lancer ces commandes dans quatre terminaux séparé
 
 **Résultat obtenu (Windows, via un Minion) :** par exemple, une tâche de taille 693 a été résolue en 2,665 s, avec une solution vérifiée par le Boss.
 
-## test_task.py
+### test_task.py
 
-**Objectif :** vérifier que la solution calculée respecte `a x ≈ b`.
+**Objectif :** vérifier que la solution calculée respecte `a x ≈ b`, et que la conversion en JSON ne perd pas d'informations.
 
 **Utilisation :**
 
@@ -43,7 +117,7 @@ uv run python -m unittest -v
 
 **Résultat obtenu (Windows) :** 2 tests exécutés, statut `OK`.
 
-## manager.py
+### manager.py
 
 **Objectif :** partager une file de tâches (`task_queue`) et une file de résultats (`result_queue`) avec les clients, grâce à la classe `QueueManager`.
 
@@ -57,9 +131,9 @@ Le serveur écoute sur `127.0.0.1:50000` et reste actif en attendant les connexi
 
 **Résultat obtenu (Windows) :** le serveur démarre et permet l'échange de tâches et de résultats entre le Boss et les Minions.
 
-## queue_client.py
+### queue_client.py
 
-**Objectif :** fournir au `Boss` et aux `Minion` la classe commune `QueueClient` pour se connecter au serveur.
+**Objectif :** fournir au `Boss`, aux `Minion` et au proxy la classe commune `QueueClient` pour se connecter au serveur.
 
 **Fonctionnement :** à sa création, un `QueueClient` se connecte au serveur et garde les proxys des deux files dans `self.task_queue` et `self.result_queue`.
 
@@ -71,7 +145,7 @@ uv run ./queue_client.py
 
 **Résultat obtenu (Windows) :** `Connexion réussie`.
 
-## minion.py
+### minion.py
 
 **Objectif :** exécuter les tâches.
 
@@ -85,7 +159,7 @@ uv run ./minion.py
 
 **Résultat obtenu (Windows) :** deux Minions lancés en parallèle ont chacun traité des tâches et affiché leur temps de calcul.
 
-## boss.py
+### boss.py
 
 **Objectif :** distribuer 10 tâches et vérifier les résultats.
 
@@ -99,6 +173,53 @@ uv run ./boss.py
 
 **Résultat obtenu (Windows) :** les 10 tâches ont été envoyées. Les résultats observés sont `OK` ; la réception complète des 10 résultats d'un même lancement reste à confirmer.
 
+### proxy.py
+
+**Objectif :** permettre au Minion C++ d'accéder aux files du Manager, qui ne sont utilisables qu'en Python.
+
+**Fonctionnement :** serveur HTTP sur le port 8000, repris du code du prof. Un `GET` prend une tâche dans `task_queue` et la renvoie en JSON. Un `POST` reçoit une tâche en JSON, la reconstruit avec `Task.from_json()` et la met dans `result_queue`.
+
+**Utilisation :**
+
+```powershell
+uv run ./proxy.py
+```
+
+**Test**, avec le Manager et le Boss lancés :
+
+```powershell
+curl.exe http://localhost:8000
+```
+
+**Résultat obtenu (Windows) :** le proxy renvoie une tâche au format JSON.
+
+## Partie C++
+
+### low_level.cpp
+
+**Objectif :** refaire la classe `Task` en C++ et l'utiliser comme Minion.
+
+**Fonctionnement :**
+
+| Élément | Rôle |
+|---|---|
+| `Task(identifiant, size)` | Crée une tâche avec une matrice et un vecteur aléatoires (`Eigen::MatrixXd::Random`). |
+| `Task(texte)` | Reconstruit une tâche à partir du JSON envoyé par Python (nlohmann/json). |
+| `to_json()` | Convertit la tâche en JSON, avec les mêmes clés que la version Python. |
+| `work()` | Résout `a x = b` avec `partialPivLu()` et mesure le temps avec `std::chrono`. |
+| `main` | En boucle : `GET` d'une tâche au proxy, `work()`, puis `POST` du résultat (cpr). |
+| mode `test` | `./build/low_level test` mesure le calcul seul, sans réseau, pour des tailles de 500 à 3000. |
+
+L'adresse du proxy est dans la constante `PROXY_URL` (`http://10.0.2.2:8000` depuis la VM).
+
+**Résultat obtenu (VM Ubuntu) :** avec le Manager, le proxy et le Boss lancés sous Windows, le Minion C++ traite les 10 tâches et affiche le temps de chaque étape.
+
+### CMakeLists.txt
+
+**Objectif :** compiler `low_level.cpp` avec ses bibliothèques.
+
+**Fonctionnement :** repris du code du prof. Il télécharge nlohmann/json, cpr et Eigen avec `FetchContent`, active OpenMP pour le multithreading d'Eigen, puis crée l'exécutable `low_level`.
+
 ## TP 3 : sérialisation JSON
 
 ### Objectif
@@ -108,7 +229,7 @@ Convertir une `Task` en JSON, un format texte qui sert notamment à l'échange d
 ### Méthodes ajoutées à `Task`
 
 | Méthode | Rôle |
-
+|---|---|
 | `to_json()` | Convertit la tâche en texte JSON. Les tableaux NumPy sont transformés en listes. |
 | `from_json(text)` | Reconstruit une tâche à partir du texte JSON, avec des tableaux NumPy. |
 | `__eq__(other)` | Compare les attributs de deux tâches avec `==`. |
